@@ -1,60 +1,94 @@
 # CRM Pipeline Agent
 
-A Claude Code skill that turns a Google Sheet into a working CRM for boutique-property operators. Tracks every inquiry from first contact through to post-stay, auto-detects stale leads, drafts threaded follow-ups in the operator's voice, and matches inquiries to bookings in your PMS so the funnel updates itself.
+A Claude Code skill that turns a Google Sheet into a working CRM for boutique-property operators. It tracks every inquiry from first contact through to post-stay, flags stale leads, drafts threaded follow-ups in the operator's voice, and matches inquiries to bookings in your PMS so the funnel updates itself.
 
 Built on the **WAT framework** (Workflows, Agents, Tools): probabilistic AI handles reasoning, deterministic scripts handle execution.
+
+This repo is the skill (the workflow and the rules). It does not include the scripts. You supply an email/Sheets CLI, a PMS lookup and a small CRM helper script; see [What you need](#what-you-need).
 
 ---
 
 ## What it does
 
 - **Tracks the full lead lifecycle** — `NEW → REPLIED → FOLLOW_UP_DUE → FOLLOW_UP_SENT → NEGOTIATING → BOOKED → PRE_ARRIVAL → CHECKED_IN → CHECKED_OUT → POST_STAY`, plus `LOST` and `STALE`
-- **Detects stale leads** — flips status to `FOLLOW_UP_DUE` after `follow_up_hours`, drafts a follow-up; flips to `STALE` after `stale_days` if no further action
-- **Drafts threaded follow-ups** — pulls the original Email Thread ID and replies on the same thread, in the same inbox, in the guest's language
-- **Auto-converts to BOOKED** — runs the lead's email against your PMS lookup, and if a matching reservation exists, advances the status automatically
-- **Advances post-booking lifecycle** — `BOOKED → PRE_ARRIVAL → CHECKED_IN → CHECKED_OUT → POST_STAY` driven by PMS dates/status, no manual updating
-- **Reports funnel metrics** — active leads, pipeline value, conversion rate, follow-ups due, recent wins/losses
+- **Converts leads to BOOKED** — checks each active lead's email against your PMS lookup first, so a guest who already booked never gets a follow-up
+- **Advances the post-booking lifecycle** — `BOOKED → PRE_ARRIVAL → CHECKED_IN → CHECKED_OUT → POST_STAY`, driven by PMS dates and status. The skill only reads the PMS.
+- **Flags stale leads** — sets `FOLLOW_UP_DUE` after `follow_up_hours` without a reply; sets `STALE` once `max_follow_ups` are used and `stale_days` have passed
+- **Drafts threaded follow-ups** — reads the thread, then drafts a reply on the same thread, from the same inbox, in the guest's language. Drafts only: you approve and send.
+- **Reports funnel metrics** — active leads, pipeline value, conversion rate, follow-ups due, recent wins and losses
 
 ---
 
 ## What you need
 
-- [Claude Code](https://claude.ai/code) installed
-- A Google Sheet with `Pipeline` and `Config` tabs (schema in the SKILL file)
-- One or more email accounts you can read and create drafts from (the reference setup uses Gmail via the Google Workspace CLI)
-- A PMS with API access — reservations + email-lookup endpoints. Reference setup is Cloudbeds.
-- A small CRM helper script that holds the deterministic logic (status transitions, follow-up timing, summary stats). The reference path is `tools/crm_pipeline.py` — point `{{CRM_TOOL}}` at your equivalent.
+- [Claude Code](https://code.claude.com/docs/en/overview) installed
+- A Google Sheet with `Pipeline` and `Config` tabs (schema in the [SKILL file](.claude/skills/crm-pipeline/SKILL.md))
+- One or more email accounts that a command-line tool can read and create drafts in (the reference setup uses Gmail through a Google Workspace CLI)
+- A PMS lookup script that finds reservations by guest email. The reference setup is Cloudbeds.
+- A CRM helper script that holds the deterministic logic (status transitions, follow-up timing, summary stats). The reference path is `tools/crm_pipeline.py`. Point `{{CRM_TOOL}}` at your equivalent.
+
+### What the CRM helper script must do
+
+The skill calls these subcommands. Your script can use other flags, as long as you update the commands in the SKILL file to match.
+
+| Subcommand | What it does |
+|---|---|
+| `check-bookings --format json` | Matches active leads to PMS reservations by email; sets `BOOKED` |
+| `check-lifecycle --format json` | Advances `BOOKED` leads through to `POST_STAY` from PMS status and dates |
+| `check-stale --format json` | Sets `FOLLOW_UP_DUE` or `STALE` from the `Config` tab thresholds |
+| `get-lead --lead-id … \| --email …` | Returns one lead row |
+| `update-status --lead-id … \| --email … --status … [--reason …]` | Changes one lead's status |
+| `add-lead` | Adds a row to the `Pipeline` tab |
+| `summary --format json` | Returns the funnel numbers |
+
+If you do not have this script yet, you can ask Claude Code to write it for your sheet and PMS. Test it on a copy of the sheet first.
 
 ---
 
 ## Quick start
 
-1. **Clone the repo** into a Claude Code project:
+1. **Clone the repo** and open it:
 
    ```bash
    git clone https://github.com/th1-ai/crm-pipeline-agent.git
    cd crm-pipeline-agent
    ```
 
-2. **Copy the env template** and fill it in:
+2. **Copy the env template** and fill it in. Your helper scripts read this file:
 
    ```bash
    cp .env.example .env
    ```
 
-3. **Edit [`.claude/skills/crm-pipeline/SKILL.md`](.claude/skills/crm-pipeline/SKILL.md)** — replace placeholders described in [Customising](#customising) with your tooling.
-
-4. **Open in Claude Code** from the project root:
+3. **Start Claude Code** from the project root:
 
    ```bash
    claude
    ```
 
-5. **Invoke the skill**:
+4. **Fill in the placeholders.** Either edit [`.claude/skills/crm-pipeline/SKILL.md`](.claude/skills/crm-pipeline/SKILL.md) by hand using the [Customising](#customising) table, or paste this:
+
+   > Read the README and set this skill up with me. Ask me for each placeholder in the Customising table, one at a time, then write my answers into `.claude/skills/crm-pipeline/SKILL.md`. Do not invent a value I have not given you.
+
+5. **Use the skill**:
 
    > "Show me the pipeline."
 
-   Claude Code will pick up the `crm-pipeline` skill automatically.
+   Claude Code loads the `crm-pipeline` skill when your request matches it. You can also call it directly with `/crm-pipeline`.
+
+### Verify it works
+
+- Type `/` in Claude Code. `crm-pipeline` is in the list.
+- Run your CRM helper's `summary --format json` command in a terminal. It returns JSON without an error.
+- Ask "Show me the pipeline." The numbers match the sheet.
+- Add a test lead with your own email address, then ask Claude to run the full pipeline check. The follow-up arrives as a **draft** in the right inbox, and nothing is sent.
+
+### Troubleshooting
+
+- **The skill is not in the `/` list.** Start `claude` from the repo root, and check that the file is at `.claude/skills/crm-pipeline/SKILL.md` and that its first line is `---`.
+- **Claude says setup is not finished.** A double-brace placeholder is still in the SKILL file. Replace it, or delete the line if it does not apply (for example the rentals inbox).
+- **"command not found" or a tool error.** The skill stops and reports the error. It does not edit the sheet by hand. Fix the path in the SKILL file or the script, then run again.
+- **A follow-up draft is on a new thread.** The lead has no Email Thread ID, or your email CLI does not take a thread ID on draft creation.
 
 ---
 
@@ -63,7 +97,7 @@ Built on the **WAT framework** (Workflows, Agents, Tools): probabilistic AI hand
 ```
 crm-pipeline-agent/
 ├── README.md                                       # This file
-├── .env.example                                    # Sheet ID, inboxes, PMS, CRM tool
+├── .env.example                                    # Settings for your helper scripts
 ├── .gitignore
 ├── LICENSE
 └── .claude/
@@ -76,7 +110,7 @@ crm-pipeline-agent/
 
 ## Customising
 
-The skill file uses placeholders so it can be adapted to any sheet + email + PMS stack. Replace the following before first run:
+The skill file uses placeholders so it can be adapted to any sheet + email + PMS stack. Replace all of them before the first run:
 
 | Placeholder | What to put | Example |
 |---|---|---|
@@ -84,21 +118,23 @@ The skill file uses placeholders so it can be adapted to any sheet + email + PMS
 | `{{INBOX_PRIMARY}}` | Main outbound inbox | `info@yourhotel.com` |
 | `{{INBOX_BOOKINGS}}` | Inquiry / OTA inbox | `bookings@yourhotel.com` |
 | `{{INBOX_RENTALS}}` | Whole-property / villa inbox (optional) | `rentals@yourhotel.com` |
-| `{{EMAIL_CLI}}` | Command-line wrapper to email + Sheets | `gws` |
+| `{{EMAIL_CLI}}` | Command-line tool for email (read threads, create drafts) | `gws` |
 | `{{PMS_LOOKUP_TOOL}}` | Script that looks up reservations by email | `tools/lookup_guest.py` |
-| `{{PMS_API_TOOL}}` | Script/library wrapping your PMS API | `tools/cloudbeds_api.py` |
-| `{{PMS_PROPERTY_ID}}` | Property ID in your PMS | `123456789` |
-| `{{CRM_TOOL}}` | Project-local CRM helper script | `tools/crm_pipeline.py` |
+| `{{CRM_TOOL}}` | Your CRM helper script | `tools/crm_pipeline.py` |
 
-Reference example tool paths from a Cloudbeds-based reference setup: `tools/lookup_guest.py`, `tools/cloudbeds_api.py`, `tools/crm_pipeline.py`. Yours will differ.
+The example tool paths come from a Cloudbeds-based reference setup. Yours will differ.
 
-The `{{CRM_TOOL}}` is intentionally deterministic — the AI side of this skill is reasoning about which leads need attention, what tone the follow-up should take, and which inbox to thread on. The status transitions, the timing thresholds, and the summary stats live in code so they're auditable and idempotent.
+`.env.example` holds the same values, plus `PMS_API_TOOL` and `PMS_PROPERTY_ID`, for your helper scripts to read. The skill itself does not call the PMS API directly, so those two are not placeholders.
+
+The follow-up timing lives in the sheet's `Config` tab (`follow_up_hours`, `max_follow_ups`, `stale_days`), not in the skill file.
+
+`{{CRM_TOOL}}` is deterministic on purpose. The AI side of this skill decides which leads need attention, what tone the follow-up takes, and which inbox to thread on. The status transitions, the timing thresholds and the summary stats live in code, so they are auditable and repeatable.
 
 ---
 
 ## How memory works
 
-This is a skill-only repo, so there's no per-skill memory folder by default. If you want persistent learnings (e.g. "leads from source X always close in 48h or never", or "guest Y's mother-in-law is allergic to nuts — keep that on the lead, not just the booking"), add a `.claude/agent-memory/crm-pipeline/` folder and write short notes there — Claude Code will pick them up automatically.
+This is a skill-only repo, so it has no memory folder of its own. If you want Claude to keep learnings between sessions (for example "leads from source X close within 48 hours or not at all"), write them as short notes in a `CLAUDE.md` file at the project root. Claude Code loads that file at the start of every session. Keep guest-specific facts on the lead's `Notes` column in the sheet, not in `CLAUDE.md`.
 
 ---
 
@@ -109,7 +145,10 @@ This skill works well alongside:
 - [`email-triage-agent`](https://github.com/th1-ai/email-triage-agent) — the upstream classifier that recognises a booking inquiry and creates the lead
 - [`booking-inquiry-agent`](https://github.com/th1-ai/booking-inquiry-agent) — drafts the warm initial reply that sets a `NEW` lead to `REPLIED`
 - [`email-processor-agent`](https://github.com/th1-ai/email-processor-agent) — the scheduled runner that wires triage + booking-inquiry + this CRM together
-- [`pre-arrival-outreach-agent`](https://github.com/th1-ai/pre-arrival-outreach-agent) — picks up the lead once it transitions to `PRE_ARRIVAL`
+- [`morning-routine-agent`](https://github.com/th1-ai/morning-routine-agent) — the daily briefing, which includes a lead-status section
+- [`pre-arrival-outreach-agent`](https://github.com/th1-ai/pre-arrival-outreach-agent) — picks up the guest once the lead reaches `PRE_ARRIVAL`
+
+The full set of 21 agents is at [th1.ai/agent-stack](https://th1.ai/agent-stack).
 
 ---
 
