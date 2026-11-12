@@ -26,3 +26,14 @@ Thumbs.db
 dist/
 build/
 *.log
+
+# Run log, reports and handoff files (they refer to your leads)
+runs/*
+!runs/README.md
+!runs/.gitkeep
+!runs/handoff/
+runs/handoff/*
+!runs/handoff/.gitkeep
+
+# Your filled-in copy of .claude/settings.example.json
+.claude/settings.scheduled.json
